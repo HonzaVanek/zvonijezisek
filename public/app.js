@@ -1,0 +1,306 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const viewIds = ["home","receiver","controller","invalid"];
+const wait = (ms, fn) => setTimeout(fn, ms);
+let mode = "home", room = null, receiverToken = null, controllerToken = null, ended = false;
+let context = null, buffer = null, gain = null, activeSound = null, activeRemoteSeq = null, wakeLock = null;
+let ackSeq = -1, ackStatus = "", lastHandled = -1, receiverBusy = false;
+let commandBusy = false, stopping = false, ringRequest = null, ctrlRevision = 0, ctrlConnected = false;
+const delayButtons = [...document.querySelectorAll("[data-delay]")];
+
+class ApiError extends Error {
+  constructor(status, message){super(message);this.status=status;}
+}
+async function request(path, {method = "GET", data, token} = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(()=>controller.abort(), 4000);
+  const headers = {};
+  if(token) headers.Authorization = "Bearer " + token;
+  const opts = {method, headers, cache:"no-store", signal:controller.signal};
+  if(data !== undefined){headers["Content-Type"]="application/json";opts.body=JSON.stringify(data);}
+  try{
+    const res = await fetch(path, opts);
+    let parsed;
+    try{parsed=await res.json();}catch(e){parsed={};}
+    if(!res.ok) throw new ApiError(res.status, typeof parsed.detail === "string" ? parsed.detail : "Pokyn se nepodařilo odeslat.");
+    return parsed;
+  }finally{clearTimeout(timeout);}
+}
+function endpoint(path=""){return "/api/rooms/"+encodeURIComponent(room)+path;}
+function show(id){
+  mode=id;
+  for(const name of viewIds) $(name).hidden=name!==id;
+  document.body.classList.toggle("controller-mode",id==="controller");
+}
+function setDot(el,state){el.classList.toggle("online",state==="online");el.classList.toggle("offline",state==="offline");}
+function statusLabel(s){
+  const words={
+    idle:"Připraven k zazvonění", triggering:"Zvoním…", playing:"Zvonek hraje",
+    done:"Zazvoněno", stopping:"Zastavuji…", stopped:"Zastaveno",
+    error:"Zvuk se nepodařilo přehrát", missed:"Zvonek nebyl spuštěn. Zkus to znovu."
+  };
+  return s.status==="scheduled" ? "Zazvoní za "+Math.max(1,Math.ceil(s.remaining_ms/1000))+" s" : (words[s.status] || "Připraveno");
+}
+function sessionExpired(){
+  ended=true;
+  stopAudio();
+  if(wakeLock)wakeLock.release().catch(()=>{});
+  show("invalid");
+}
+
+// Receiver. Sound decoding and playback never upload user audio to the server.
+async function enableSound(){
+  if(!context){
+    const AudioCtor=window.AudioContext||window.webkitAudioContext;
+    if(!AudioCtor)throw new Error("Tento prohlížeč nepodporuje zvuk.");
+    context=new AudioCtor();
+    gain=context.createGain();
+    gain.gain.value=Number($("volume").value)/100;
+    gain.connect(context.destination);
+    context.addEventListener("statechange",()=>{
+      $("unlock").hidden=context.state==="running";
+    });
+  }
+  await context.resume();
+  if(context.state!=="running")throw new Error("Zvuk není povolen. Zkus znovu kliknout.");
+}
+async function defaultBuffer(){
+  const response=await fetch("/assets/zvonecek.wav",{cache:"no-store"});
+  if(!response.ok)throw new Error("Výchozí zvuk není dostupný.");
+  return context.decodeAudioData(await response.arrayBuffer());
+}
+async function keepScreenAwake(){
+  try{
+    if(navigator.wakeLock && document.visibilityState==="visible" && (!wakeLock || wakeLock.released))
+      wakeLock=await navigator.wakeLock.request("screen");
+  }catch(e){/* Optional: explicit on-screen instructions remain. */}
+}
+function stopAudio(){
+  const old=activeSound, remote=activeRemoteSeq;
+  activeSound=null;activeRemoteSeq=null;
+  if(remote!==null&&ackSeq===remote&&ackStatus==="playing")ackStatus="done";
+  if(old){try{old.stop();}catch(e){}try{old.disconnect();}catch(e){}}
+}
+function playAudio(remoteSeq=null){
+  if(!context||context.state!=="running"||!buffer||!gain)throw new Error("Zvuk na počítači není povolený.");
+  stopAudio();
+  const source=context.createBufferSource();
+  source.buffer=buffer;
+  source.connect(gain);
+  activeSound=source;activeRemoteSeq=remoteSeq;
+  source.onended=()=>{
+    if(activeSound!==source)return;
+    activeSound=null;activeRemoteSeq=null;
+    source.disconnect();
+    if(remoteSeq!==null && ackSeq===remoteSeq)ackStatus="done";
+  };
+  source.start();
+}
+function renderReceiver(s){
+  setDot($("receiver-dot"),s.ready?"online":"offline");
+  $("receiver-connection").textContent=s.ready?"Zvuk připraven":"Zvuk není připraven";
+  $("receiver-state").textContent=statusLabel(s);
+  setDot($("phone-dot"),s.controller_online?"online":"");
+  $("phone-status").textContent=s.controller_online?"Mobil připojen":"Čeká na mobil";
+}
+function applyCommand(s){
+  if(s.seq<=lastHandled)return;
+  if(s.kind==="stop"){
+    lastHandled=s.seq;stopAudio();ackSeq=s.seq;ackStatus="stopped";
+  }else if(s.kind==="ring"&&s.status==="triggering"&&!s.expired){
+    lastHandled=s.seq;ackSeq=s.seq;
+    try{
+      playAudio(s.seq);
+      ackStatus="playing";
+    }catch(error){ackStatus="error";$("sound-status").textContent=error.message;}
+  }else if(s.kind==="ring"&&s.expired){
+    lastHandled=s.seq;
+  }
+}
+async function receiverPoll(){
+  if(ended||mode!=="receiver")return;
+  if(!receiverBusy){
+    receiverBusy=true;
+    try{
+      const data={ready:Boolean(context&&context.state==="running"&&buffer),ack_seq:ackSeq,ack_status:ackStatus};
+      const s=await request(endpoint("/receiver"),{method:"POST",token:receiverToken,data});
+      if(!ended){applyCommand(s);renderReceiver(s);}
+    }catch(e){
+      if(e instanceof ApiError&&e.status===404){sessionExpired();return;}
+      setDot($("receiver-dot"),"offline");
+      $("receiver-connection").textContent="Bez spojení se serverem";
+      $("receiver-state").textContent="Obnovuji připojení…";
+    }finally{receiverBusy=false;}
+  }
+  if(!ended)wait(500,receiverPoll);
+}
+async function prepare(){
+  $("prepare").disabled=true;
+  $("home-status").textContent="Připravuji zvoneček…";
+  try{
+    // Resume from the real button press before any server round-trip.
+    await enableSound();
+    await keepScreenAwake();
+    buffer=await defaultBuffer();
+    const res=await request("/api/rooms",{method:"POST",data:{}});
+    room=res.room_id;receiverToken=res.receiver_token;
+    $("qr").src=res.qr;
+    $("pair-link").value=res.controller_url;
+    show("receiver");
+    receiverPoll();
+  }catch(e){
+    $("home-status").textContent=e instanceof ApiError?e.message:"Příprava se nepodařila. Zkus to znovu.";
+    $("prepare").disabled=false;
+    if(wakeLock)wakeLock.release().catch(()=>{});
+  }
+}
+$("prepare").addEventListener("click",prepare);
+$("copy").addEventListener("click",async()=>{
+  try{
+    if(!navigator.clipboard)throw new Error("clipboard");
+    await navigator.clipboard.writeText($("pair-link").value);
+    $("copy").textContent="Zkopírováno";
+    wait(1600,()=>{$("copy").textContent="Kopírovat odkaz";});
+  }catch(e){$("pair-link").focus();$("pair-link").select();$("copy").textContent="Odkaz je vybraný";}
+});
+$("pair-link").addEventListener("click",()=>$("pair-link").select());
+$("audio-file").addEventListener("change",async()=>{
+  const file=$("audio-file").files[0];
+  if(!file)return;
+  if(file.size>20*1024*1024){$("sound-status").textContent="Vyber zvuk menší než 20 MB.";return;}
+  try{
+    const next=await context.decodeAudioData(await file.arrayBuffer());
+    if(next.duration>180)throw new Error("Vyber zvuk kratší než 3 minuty.");
+    stopAudio();buffer=next;
+    $("file-name").textContent=file.name;
+    $("sound-status").textContent="Vlastní zvuk připraven.";
+  }catch(e){$("sound-status").textContent="Soubor se nepodařilo přehrát. Zkus jiný MP3 nebo WAV (max. 3 minuty).";}
+  finally{$("audio-file").value="";}
+});
+$("default-sound").addEventListener("click",async()=>{
+  try{const next=await defaultBuffer();stopAudio();buffer=next;$("file-name").textContent="Výchozí zvoneček";$("sound-status").textContent="";}
+  catch(e){$("sound-status").textContent=e.message;}
+});
+$("volume").addEventListener("input",()=>{
+  const value=Number($("volume").value);
+  $("volume-value").textContent=value+" %";
+  if(gain)gain.gain.value=value/100;
+});
+$("test-sound").addEventListener("click",async()=>{
+  try{await enableSound();playAudio();$("sound-status").textContent="Zkušební přehrávání.";}
+  catch(e){$("sound-status").textContent=e.message;}
+});
+$("local-stop").addEventListener("click",async()=>{
+  stopAudio();
+  if(ackStatus==="playing")ackStatus="stopped";
+  $("sound-status").textContent="Zastaveno.";
+  if(!room)return;
+  try{
+    const s=await request(endpoint("/command"),{method:"POST",token:receiverToken,data:{action:"stop",delay:0}});
+    applyCommand(s);renderReceiver(s);
+  }catch(e){$("sound-status").textContent="Místní zvuk zastaven. Server nepotvrdil zrušení odpočtu.";}
+});
+$("unlock").addEventListener("click",async()=>{
+  try{await enableSound();await keepScreenAwake();$("sound-status").textContent="Zvuk opět připraven.";}
+  catch(e){$("sound-status").textContent=e.message;}
+});
+$("end-session").addEventListener("click",async()=>{
+  ended=true;stopAudio();if(wakeLock)wakeLock.release().catch(()=>{});
+  try{await request(endpoint(),{method:"DELETE",token:receiverToken});}catch(e){}
+  location.replace(location.pathname);
+});
+document.addEventListener("visibilitychange",()=>{
+  if(mode==="receiver"&&document.visibilityState==="visible")keepScreenAwake();
+});
+window.addEventListener("pagehide",e=>{
+  if(mode==="receiver"&&!ended&&!e.persisted){
+    stopAudio();
+    fetch(endpoint(),{method:"DELETE",headers:{Authorization:"Bearer "+receiverToken},keepalive:true}).catch(()=>{});
+  }
+});
+
+// Controller. The server owns the countdown, so locking the phone cannot cancel it.
+function renderController(s){
+  ctrlConnected=true;
+  const ready=s.ready;
+  setDot($("controller-dot"),s.receiver_online?(ready?"online":""): "offline");
+  $("controller-connection").textContent=ready?"Připojeno k počítači":s.receiver_online?"Počítač nemá povolený zvuk":"Počítač není připojen";
+  $("controller-state").textContent=(!ready&&s.status==="idle")?"Čekám na počítač":statusLabel(s);
+  const blocked=["scheduled","triggering","playing","stopping"].includes(s.status);
+  for(const b of delayButtons)b.disabled=commandBusy||stopping||!ready||blocked;
+  $("stop").disabled=stopping;
+}
+function controllerOffline(){
+  ctrlConnected=false;
+  setDot($("controller-dot"),"offline");
+  $("controller-connection").textContent="Bez spojení se serverem";
+  $("controller-state").textContent="Obnovuji připojení…";
+  for(const b of delayButtons)b.disabled=true;
+  $("stop").disabled=true;
+}
+async function controllerPoll(){
+  if(ended||mode!=="controller")return;
+  if(!commandBusy&&!stopping){
+    const stamp=ctrlRevision;
+    try{
+      const s=await request(endpoint("/state"),{token:controllerToken});
+      if(stamp===ctrlRevision&&!commandBusy&&!stopping)renderController(s);
+    }catch(e){
+      if(e instanceof ApiError&&e.status===404){sessionExpired();return;}
+      if(stamp===ctrlRevision&&!commandBusy&&!stopping)controllerOffline();
+    }
+  }
+  if(!ended)wait(900,controllerPoll);
+}
+async function ring(delay){
+  if(commandBusy||stopping||!ctrlConnected)return;
+  commandBusy=true;
+  const stamp=++ctrlRevision;
+  $("controller-error").textContent="";
+  for(const b of delayButtons)b.disabled=true;
+  const current=request(endpoint("/command"),{method:"POST",token:controllerToken,data:{action:"ring",delay}});
+  ringRequest=current;
+  try{
+    const s=await current;
+    if(stamp===ctrlRevision){commandBusy=false;renderController(s);}
+  }catch(e){
+    if(stamp===ctrlRevision){
+      commandBusy=false;
+      if(e instanceof ApiError&&e.status===404){sessionExpired();return;}
+      if(e instanceof ApiError&&e.status===409){
+        $("controller-error").textContent=e.message;
+        try{
+          const s=await request(endpoint("/state"),{token:controllerToken});
+          if(stamp===ctrlRevision)renderController(s);
+        }catch(err){if(stamp===ctrlRevision)controllerOffline();}
+      }else controllerOffline();
+    }
+  }finally{if(ringRequest===current)ringRequest=null;}
+}
+async function stop(){
+  if(stopping||!ctrlConnected)return;
+  const previous=ringRequest;
+  ctrlRevision++;commandBusy=true;stopping=true;
+  $("stop").disabled=true;
+  $("controller-error").textContent="";
+  for(const b of delayButtons)b.disabled=true;
+  try{
+    const send=()=>request(endpoint("/command"),{method:"POST",token:controllerToken,data:{action:"stop",delay:0}});
+    let s=await send();
+    if(previous){try{await previous;}catch(e){}s=await send();}
+    commandBusy=false;stopping=false;renderController(s);
+  }catch(e){
+    commandBusy=false;stopping=false;
+    if(e instanceof ApiError&&e.status===404){sessionExpired();return;}
+    $("controller-error").textContent="STOP nebyl potvrzen. Zkontroluj spojení.";
+    controllerOffline();
+  }
+}
+for(const button of delayButtons)button.addEventListener("click",()=>ring(Number(button.dataset.delay)));
+$("stop").addEventListener("click",stop);
+const pairing=new URLSearchParams(location.hash.slice(1)).get("ovladac");
+if(pairing!==null){
+  const match=pairing.match(/^([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{32})$/);
+  if(match){room=match[1];controllerToken=match[2];show("controller");controllerPoll();}
+  else show("invalid");
+}else show("home");

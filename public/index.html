@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#12251f">
+  <meta name="description" content="Zazvoň jako Ježíšek na dálku. Bez instalace, bez registrace, jen pomocí počítače a telefonu.">
+  <title>Zvoní Ježíšek! – Vánoční zvoneček na dálku</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <header class="site-header"><a class="brand" href="/">Zvoní Ježíšek<span>!</span></a><span class="header-tag" id="header-tag">Vánoční zvoneček na dálku</span></header>
+  <main>
+    <section id="home" class="view home">
+      <div class="hero">
+        <div class="hero-bell" aria-hidden="true">🔔</div>
+        <h1>Ježíšek<br>může zazvonit.</h1>
+        <p>Nechte zvoneček zaznít u stromečku, zatímco jste všichni spolu. Stačí počítač s reproduktory a mobil.</p>
+        <button id="prepare" class="primary large">Připravit zvoneček <span aria-hidden="true">→</span></button>
+        <p class="notice" id="home-status" role="status">Zdarma. Bez instalace a registrace.</p>
+      </div>
+      <ol class="steps">
+        <li><span class="step-number">1</span><strong>Počítač u stromečku</strong><span>Otevřete tuto stránku a připravte zvoneček.</span></li>
+        <li><span class="step-number">2</span><strong>Mobil v kapse</strong><span>Naskenujte QR kód. Mobil je váš ovladač.</span></li>
+        <li><span class="step-number">3</span><strong>Vánoční kouzlo</strong><span>Zazvoňte na dálku, hned nebo s odpočtem.</span></li>
+      </ol>
+    </section>
+    <section id="receiver" class="view receiver" hidden>
+      <div class="view-heading">
+        <p class="eyebrow">Počítač u stromečku</p>
+        <h1>Zvoneček je připraven.</h1>
+        <p id="receiver-subtitle">Nechte tuto stránku otevřenou a počítač zapnutý.</p>
+      </div>
+      <div class="receiver-layout">
+        <section class="panel pair">
+          <h2>Připojte mobil</h2>
+          <p>Stačí naskenovat QR kód fotoaparátem telefonu.</p>
+          <img id="qr" alt="QR kód soukromého mobilního ovládání" width="228" height="228">
+          <button id="copy" class="secondary">Kopírovat odkaz</button>
+          <label for="pair-link" class="sr-only">Odkaz pro ovladač</label>
+          <input id="pair-link" type="text" readonly>
+          <div class="connection"><span id="phone-dot" class="dot"></span><span id="phone-status">Čeká na mobil</span></div>
+        </section>
+        <section class="panel sound">
+          <h2>Zvuk zvonečku</h2>
+          <p class="file-label" id="file-name">Výchozí zvoneček</p>
+          <div class="sound-actions">
+            <label class="secondary file-button" for="audio-file">Vybrat vlastní MP3 / WAV</label>
+            <input id="audio-file" type="file" accept="audio/*,.mp3,.wav" class="sr-only">
+            <button id="default-sound" class="link-button">Použít výchozí zvuk</button>
+          </div>
+          <label class="volume-label" for="volume">Hlasitost <output id="volume-value">80 %</output></label>
+          <input id="volume" type="range" min="0" max="100" step="5" value="80">
+          <div class="button-row"><button id="test-sound" class="primary">Zkusit zvonek</button><button id="local-stop" class="stop">STOP</button></div>
+          <p id="sound-status" class="notice" role="status"></p>
+          <div class="state receiver-state" aria-live="polite">
+            <div class="connection"><span id="receiver-dot" class="dot"></span><span id="receiver-connection">Připojuji se…</span></div>
+            <strong id="receiver-state">Připravuji zvoneček</strong>
+          </div>
+          <button id="unlock" class="secondary" hidden>Obnovit přehrávání zvuku</button>
+        </section>
+      </div>
+      <p class="receiver-note">Relace vyprší za 4 hodiny. Vlastní zvuk zůstává pouze v tomto počítači.</p>
+      <button id="end-session" class="link-button end-session">Ukončit relaci</button>
+    </section>
+    <section id="controller" class="view controller" hidden>
+      <div class="controller-heading"><h1>Ježíšek</h1></div>
+      <div class="state" aria-live="polite">
+        <div class="connection"><span id="controller-dot" class="dot"></span><span id="controller-connection">Připojuji se…</span></div>
+        <strong id="controller-state">Čekám na počítač</strong>
+      </div>
+      <button class="primary ring-now" id="ring-now" data-delay="0" disabled><span aria-hidden="true">🔔</span>Zazvonit nyní</button>
+      <button class="stop ring-stop" id="stop" disabled>STOP<span>Zastavit zvuk nebo odpočet</span></button>
+      <h2>Zazvonit se zpožděním</h2>
+      <div class="delays">
+        <button data-delay="5" disabled>5 s</button><button data-delay="10" disabled>10 s</button><button data-delay="15" disabled>15 s</button>
+        <button data-delay="20" disabled>20 s</button><button data-delay="30" disabled>30 s</button><button data-delay="45" disabled>45 s</button>
+        <button data-delay="60" disabled>60 s</button>
+      </div>
+      <p id="controller-error" class="notice error" role="status"></p>
+    </section>
+    <section id="invalid" class="view invalid" hidden>
+      <h1>Zvoneček už není dostupný.</h1>
+      <p>Otevřete stránku na počítači u stromečku a naskenujte nový QR kód.</p>
+      <a class="primary large" href="/">Zpět na začátek</a>
+    </section>
+  </main>
+  <footer id="footer">Vánoční kouzlo, žádné zbytečnosti.</footer>
+</body>
+</html>

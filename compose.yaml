@@ -1,0 +1,15 @@
+services:
+  web:
+    build: .
+    ports:
+      - "127.0.0.1:${APP_PORT:-8787}:8000"
+    environment:
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
+      MAX_ROOMS: "${MAX_ROOMS:-300}"
+      CREATE_BURST: "${CREATE_BURST:-120}"
+    volumes:
+      - rooms:/data
+    restart: unless-stopped
+    init: true
+volumes:
+  rooms:
