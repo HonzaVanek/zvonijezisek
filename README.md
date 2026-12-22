@@ -5,12 +5,12 @@ Bezplatné anonymní dálkové ovládání vánočního zvonečku. Počítač u 
 ## Použití
 
 1. Na zařízení u stromečku otevřít web a kliknout na **Připravit zvoneček**.
-2. Vybrat výchozí zvuk nebo vlastní MP3/WAV, ověřit hlasitost tlačítkem **Zkusit zvonek**.
+2. Vybrat jeden z pěti zvonků nebo vlastní MP3/WAV, nastavit hlasitost a délku zvonění (výchozí 10 s). Tlačítkem **Vyzkoušet zvonění** se přehraje nastavená délka.
 3. Na mobilu naskenovat QR kód. Ověřit, že ovladač hlásí připojení k počítači.
 4. Zazvonit hned nebo s odpočtem. STOP zruší odpočet i přehrávání.
 5. Po skončení kliknout na **Ukončit relaci**.
 
-Odpočet běží na serveru. Zvuk přehrává otevřená stránka na počítači, nikoli server. Počítač musí zůstat vzhůru, stránka otevřená a zvuk povolený. Wake Lock je doplňková ochrana, ne záruka proti uspání. Vlastní soubor zůstává v prohlížeči; na server se neposílá. Před použitím vždy otestujte okamžité zazvonění, odpočet se zamčeným mobilem a STOP. Při výpadku internetu není zvonění ani STOP zaručeno.
+Odpočet běží na serveru. Zvuk přehrává otevřená stránka na počítači, nikoli server. Krátký zvuk se opakuje ve smyčce; zvukový engine jej zastaví po nastavené délce (5–60 s), i když je karta na pozadí. STOP přehrávání ukončí dříve. Počítač musí zůstat vzhůru, stránka otevřená a zvuk povolený. Wake Lock je doplňková ochrana, ne záruka proti uspání. Vlastní soubor zůstává v prohlížeči; na server se neposílá. Před použitím vždy otestujte okamžité zazvonění, odpočet se zamčeným mobilem a STOP. Při výpadku internetu není zvonění ani STOP zaručeno.
 
 ## Místní vývoj
 
@@ -84,7 +84,7 @@ SQLite soubor je v samostatném pojmenovaném volume `rooms`. Zrušení volume s
 - Kontrola připojení přijímače, limit aktivních relací a omezení četnosti zakládání relací. Bez cookies a analytiky. Aplikační přístupové logy jsou v Dockeru vypnuté; provozovatel reverse proxy může mít vlastní přístupové logy.
 - V produkci je nutné HTTPS, omezení velikosti požadavku a kapacitu VPS ověřit zátěžovým testem. Výchozí limit 300 je ochranný strop, nikoli naměřená kapacita.
 - Při proxy může být limit nových relací společný pro její IP; ladění důvěryhodných proxy adres a limitů se provede při nasazení.
-- Bez účtů, bez nahrávání souborů na server. Výchozí WAV je původní syntetický zvuk, lze znovu vygenerovat skriptem `generate_bell.py`.
+- Bez účtů, bez nahrávání souborů na server. Pět výchozích zvonků jsou upravené nahrávky ručních zvonků s licencí CC0. Zdroje, autoři a popis úprav jsou v [SOUND-LICENSES.md](SOUND-LICENSES.md).
 
 ## Stav
 

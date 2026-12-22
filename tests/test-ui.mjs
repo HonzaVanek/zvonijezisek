@@ -22,9 +22,11 @@ class Element{
   focus(){} select(){}
 }
 function makeClient(hash=""){
-  const els=new Map(), timers=new Set(), audio={starts:0,stops:0};
+  const els=new Map(), timers=new Set(), audio={starts:0,stops:0,automaticStops:0,durations:[],loops:[],assets:[]};
   const get=id=>{if(!els.has(id))els.set(id,new Element());return els.get(id);};
   get("volume").value="80";
+  get("ring-duration").value="10";
+  get("bell-choice").value="classic";
   const delays=[0,5,10,15,20,30,45,60].map(delay=>{const el=delay===0?get("ring-now"):get("delay-"+delay);el.dataset.delay=String(delay);return el;});
   let halted=false;
   const timer=(fn,ms)=>{
@@ -32,16 +34,37 @@ function makeClient(hash=""){
     const t=setTimeout(()=>{timers.delete(t);if(!halted)fn();},ms);timers.add(t);return t;
   };
   class FakeAudioContext{
-    constructor(){this.state="suspended";this.destination={};}
+    constructor(){this.state="suspended";this.destination={};this.born=Date.now();}
+    get currentTime(){return (Date.now()-this.born)/1000;}
     async resume(){this.state="running";}
     addEventListener(){}
-    createGain(){return {gain:{value:0},connect(){}};}
-    async decodeAudioData(){return {duration:100};}
-    createBufferSource(){let running=false;return {connect(){},disconnect(){},start(){running=true;audio.starts++;},stop(){if(running){running=false;audio.stops++;}}};}
+    createGain(){return {gain:{value:0,setValueAtTime(){},linearRampToValueAtTime(){}},connect(){},disconnect(){}};}
+    async decodeAudioData(){return {duration:4.8};}
+    createBufferSource(){
+      const ctx=this;
+      let running=false,startTime=0,stopTimer=null;
+      function finish(source,automatic){
+        if(!running)return;
+        running=false;audio.stops++;
+        if(automatic)audio.automaticStops++;
+        source.onended?.();
+      }
+      return {
+        loop:false,connect(){},disconnect(){},
+        start(when=ctx.currentTime){running=true;startTime=when;audio.starts++;audio.loops.push(this.loop);},
+        stop(when){
+          if(stopTimer!==null)clearTimeout(stopTimer);
+          if(!running)return;
+          if(when===undefined||when<=ctx.currentTime){finish(this,false);return;}
+          audio.durations.push(when-startTime);
+          stopTimer=timer(()=>finish(this,true), Math.max(0,(when-ctx.currentTime)*1000));
+        }
+      };
+    }
   }
   const doc={getElementById:get,querySelectorAll:()=>delays,body:new Element(),visibilityState:"visible",addEventListener(){}};
   const sandbox={document:doc,window:{AudioContext:FakeAudioContext,addEventListener(){}},navigator:{},location:{hash,pathname:"/",replace(){}},
-                URLSearchParams,AbortController,fetch:(url,opts)=>fetch(new URL(url,origin),opts),
+                URLSearchParams,AbortController,fetch:(url,opts)=>{if(url.includes("/assets/bells/"))audio.assets.push(url);return fetch(new URL(url,origin),opts);},
                 setTimeout:timer,clearTimeout,console};
   vm.createContext(sandbox);
   vm.runInContext(code,sandbox);
@@ -55,11 +78,28 @@ try{
   await receiver.get("prepare").click();
   assert.ok(receiver.get("pair-link").value.includes("#ovladac="),"Pair link");
   assert.ok(receiver.get("qr").src.startsWith("data:image/png;base64,"));
+  assert.ok(receiver.audio.assets.includes("/assets/bells/classic.mp3"));
+  for (const name of ["silver", "christmas", "small", "traditional"]) {
+    receiver.get("bell-choice").value=name;
+    await receiver.get("bell-choice").listeners.change();
+    assert.ok(receiver.audio.assets.includes("/assets/bells/"+name+".mp3"));
+    assert.equal(receiver.get("bell-choice").value,name);
+    assert.equal(receiver.get("sound-status").textContent,"");
+  }
+  receiver.get("audio-file").files=[{name:"own.wav",size:5,arrayBuffer:async()=>new ArrayBuffer(5)}];
+  await receiver.get("audio-file").listeners.change();
+  assert.equal(receiver.get("bell-choice").value,"custom");
+  assert.equal(receiver.get("file-name").textContent,"own.wav");
+  receiver.get("bell-choice").value="classic";
+  await receiver.get("bell-choice").listeners.change();
+  assert.equal(receiver.get("file-name").hidden,true);
   const hash=new URL(receiver.get("pair-link").value).hash;
   const remote=makeClient(hash);
   await until(()=>!remote.get("ring-now").disabled&&remote.get("controller-connection").textContent==="Připojeno k počítači","pairing");
   await remote.get("ring-now").click();
   await until(()=>receiver.audio.starts===1,"immediate audio");
+  assert.equal(receiver.audio.loops[0],true);
+  assert.ok(Math.abs(receiver.audio.durations[0]-10)<.01,"Default duration 10 seconds");
   await until(()=>!remote.get("stop").disabled,"stop available");
   await remote.get("stop").click();
   await until(()=>receiver.audio.stops===1,"stop playing audio");
@@ -70,12 +110,17 @@ try{
   await until(()=>remote.get("controller-state").textContent==="Zastaveno","cancel countdown");
   await nap(5200);
   assert.equal(receiver.audio.starts,1,"cancelled countdown must not ring");
+  receiver.get("ring-duration").value="5";
+  receiver.get("ring-duration").listeners.change();
+  assert.match(receiver.get("test-sound").textContent,/5 s/);
   await remote.get("delay-5").click();
   remote.halt(); // Simulates the controller going away after scheduling.
   await until(()=>receiver.audio.starts===2,"server-side countdown without controller polling",7000);
-  await receiver.get("local-stop").click();
+  assert.equal(receiver.audio.loops[1],true);
+  assert.ok(Math.abs(receiver.audio.durations[1]-5)<.01,"Selected duration 5 seconds");
+  await until(()=>receiver.audio.automaticStops===1,"automatic stop after selected duration",6500);
   assert.equal(receiver.audio.stops,2);
-  console.log("Frontend/API integration OK: pairing, immediate ring, stop, cancel, phone away.");
+  console.log("Frontend/API integration OK: sound selection, custom sound, pairing, ring, STOP, cancel, phone away, loop and automatic stop.");
 }catch(error){
   console.error(error);
   process.exitCode=1;

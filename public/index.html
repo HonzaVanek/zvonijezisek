@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#12251f">
   <meta name="description" content="Zazvoň jako Ježíšek na dálku. Bez instalace, bez registrace, jen pomocí počítače a telefonu.">
   <title>Zvoní Ježíšek! – Vánoční zvoneček na dálku</title>
+  <link rel="icon" type="image/x-icon" href="/assets/favicon.ico">
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/app.js" defer></script>
 </head>
@@ -29,36 +30,56 @@
     <section id="receiver" class="view receiver" hidden>
       <div class="view-heading">
         <p class="eyebrow">Počítač u stromečku</p>
-        <h1>Zvoneček je připraven.</h1>
-        <p id="receiver-subtitle">Nechte tuto stránku otevřenou a počítač zapnutý.</p>
+        <h1>Připravte zvonění.</h1>
+        <p id="receiver-subtitle">Vyberte zvuk a délku zvonění, potom připojte mobil.</p>
       </div>
       <div class="receiver-layout">
-        <section class="panel pair">
-          <h2>Připojte mobil</h2>
-          <p>Stačí naskenovat QR kód fotoaparátem telefonu.</p>
-          <img id="qr" alt="QR kód soukromého mobilního ovládání" width="228" height="228">
-          <button id="copy" class="secondary">Kopírovat odkaz</button>
-          <label for="pair-link" class="sr-only">Odkaz pro ovladač</label>
-          <input id="pair-link" type="text" readonly>
-          <div class="connection"><span id="phone-dot" class="dot"></span><span id="phone-status">Čeká na mobil</span></div>
-        </section>
         <section class="panel sound">
-          <h2>Zvuk zvonečku</h2>
-          <p class="file-label" id="file-name">Výchozí zvoneček</p>
+          <h2>Nastavení zvonění</h2>
+          <label class="field-label" for="bell-choice">Zvuk zvonečku</label>
+          <select id="bell-choice">
+            <option value="classic" selected>Klasický ruční zvoneček</option>
+            <option value="silver">Jemný zvoneček</option>
+            <option value="christmas">Vánoční zvoneček</option>
+            <option value="small">Malý zvoneček</option>
+            <option value="traditional">Tradiční ruční zvonek</option>
+            <option id="custom-option" value="custom" disabled>Vlastní zvuk</option>
+          </select>
+          <p class="file-label" id="file-name" hidden></p>
           <div class="sound-actions">
             <label class="secondary file-button" for="audio-file">Vybrat vlastní MP3 / WAV</label>
             <input id="audio-file" type="file" accept="audio/*,.mp3,.wav" class="sr-only">
-            <button id="default-sound" class="link-button">Použít výchozí zvuk</button>
           </div>
+          <label class="field-label duration-label" for="ring-duration">Délka zvonění</label>
+          <select id="ring-duration">
+            <option value="5">5 sekund</option>
+            <option value="10" selected>10 sekund</option>
+            <option value="15">15 sekund</option>
+            <option value="20">20 sekund</option>
+            <option value="30">30 sekund</option>
+            <option value="45">45 sekund</option>
+            <option value="60">60 sekund</option>
+          </select>
+          <p class="field-note">Krátký zvuk se bude opakovat, dokud neuplyne nastavená doba nebo nestisknete STOP.</p>
           <label class="volume-label" for="volume">Hlasitost <output id="volume-value">80 %</output></label>
           <input id="volume" type="range" min="0" max="100" step="5" value="80">
-          <div class="button-row"><button id="test-sound" class="primary">Zkusit zvonek</button><button id="local-stop" class="stop">STOP</button></div>
+          <div class="button-row"><button id="test-sound" class="primary">Vyzkoušet zvonění (10 s)</button><button id="local-stop" class="stop">STOP</button></div>
           <p id="sound-status" class="notice" role="status"></p>
           <div class="state receiver-state" aria-live="polite">
             <div class="connection"><span id="receiver-dot" class="dot"></span><span id="receiver-connection">Připojuji se…</span></div>
             <strong id="receiver-state">Připravuji zvoneček</strong>
           </div>
           <button id="unlock" class="secondary" hidden>Obnovit přehrávání zvuku</button>
+        </section>
+        <section class="panel pair">
+          <h2>Připojte mobil</h2>
+          <p>Až budete spokojení se zvukem a délkou zvonění, naskenujte QR kód fotoaparátem telefonu.</p>
+          <img id="qr" alt="QR kód soukromého mobilního ovládání" width="228" height="228">
+          <button id="copy" class="secondary">Kopírovat odkaz</button>
+          <label for="pair-link" class="sr-only">Odkaz pro ovladač</label>
+          <input id="pair-link" type="text" readonly>
+          <div class="connection"><span id="phone-dot" class="dot"></span><span id="phone-status">Čeká na mobil</span></div>
+          <p class="pair-note">Nechte tuto stránku otevřenou a počítač zapnutý.</p>
         </section>
       </div>
       <p class="receiver-note">Relace vyprší za 4 hodiny. Vlastní zvuk zůstává pouze v tomto počítači.</p>

@@ -3,7 +3,11 @@ const $ = id => document.getElementById(id);
 const viewIds = ["home","receiver","controller","invalid"];
 const wait = (ms, fn) => setTimeout(fn, ms);
 let mode = "home", room = null, receiverToken = null, controllerToken = null, ended = false;
-let context = null, buffer = null, gain = null, activeSound = null, activeRemoteSeq = null, wakeLock = null;
+let context = null, buffer = null, gain = null, activeSound = null, activeRemoteSeq = null, activeVoice = null, wakeLock = null;
+const PRESETS = {classic:"Klasický ruční zvoneček", silver:"Jemný zvoneček", christmas:"Vánoční zvoneček", small:"Malý zvoneček", traditional:"Tradiční ruční zvonek"};
+const DURATION_VALUES = [5,10,15,20,30,45,60];
+const presetCache = new Map();
+let selectedSound = "classic", customBuffer = null, customFileName = "", soundRevision = 0, loadingSound = false;
 let ackSeq = -1, ackStatus = "", lastHandled = -1, receiverBusy = false;
 let commandBusy = false, stopping = false, ringRequest = null, ctrlRevision = 0, ctrlConnected = false;
 const delayButtons = [...document.querySelectorAll("[data-delay]")];
@@ -64,10 +68,43 @@ async function enableSound(){
   await context.resume();
   if(context.state!=="running")throw new Error("Zvuk není povolen. Zkus znovu kliknout.");
 }
-async function defaultBuffer(){
-  const response=await fetch("/assets/zvonecek.wav",{cache:"no-store"});
-  if(!response.ok)throw new Error("Výchozí zvuk není dostupný.");
-  return context.decodeAudioData(await response.arrayBuffer());
+async function presetBuffer(name){
+  if(!Object.prototype.hasOwnProperty.call(PRESETS,name))throw new Error("Neznámý zvuk.");
+  if(presetCache.has(name))return presetCache.get(name);
+  const response=await fetch("/assets/bells/"+name+".mp3",{cache:"no-store"});
+  if(!response.ok)throw new Error("Zvuk není dostupný.");
+  const decoded=await context.decodeAudioData(await response.arrayBuffer());
+  presetCache.set(name,decoded);
+  return decoded;
+}
+function ringDuration(){
+  const value=Number($("ring-duration").value);
+  return DURATION_VALUES.includes(value)?value:10;
+}
+function updateTestLabel(){
+  $("test-sound").textContent="Vyzkoušet zvonění ("+ringDuration()+" s)";
+  $("test-sound").disabled=loadingSound;
+}
+function beginSoundChange(){
+  loadingSound=true;
+  updateTestLabel();
+  $("sound-status").textContent="Načítám zvuk…";
+  return ++soundRevision;
+}
+function finishSoundChange(revision){
+  if(revision!==soundRevision)return;
+  loadingSound=false;
+  $("bell-choice").value=selectedSound;
+  updateTestLabel();
+}
+function selectBuffer(name,next){
+  stopAudio();
+  buffer=next;
+  selectedSound=name;
+  $("bell-choice").value=name;
+  $("file-name").hidden=name!=="custom";
+  if(name==="custom")$("file-name").textContent=customFileName;
+  $("sound-status").textContent="";
 }
 async function keepScreenAwake(){
   try{
@@ -76,25 +113,40 @@ async function keepScreenAwake(){
   }catch(e){/* Optional: explicit on-screen instructions remain. */}
 }
 function stopAudio(){
-  const old=activeSound, remote=activeRemoteSeq;
-  activeSound=null;activeRemoteSeq=null;
+  const old=activeSound, remote=activeRemoteSeq, voice=activeVoice;
+  activeSound=null;activeRemoteSeq=null;activeVoice=null;
   if(remote!==null&&ackSeq===remote&&ackStatus==="playing")ackStatus="done";
   if(old){try{old.stop();}catch(e){}try{old.disconnect();}catch(e){}}
+  if(voice){try{voice.disconnect();}catch(e){}}
 }
 function playAudio(remoteSeq=null){
-  if(!context||context.state!=="running"||!buffer||!gain)throw new Error("Zvuk na počítači není povolený.");
+  if(!context||context.state!=="running"||!buffer||!gain||loadingSound)throw new Error("Zvuk na počítači není připravený.");
   stopAudio();
+  const duration=ringDuration();
   const source=context.createBufferSource();
+  const voice=context.createGain();
+  const start=context.currentTime;
+  const end=start+duration;
   source.buffer=buffer;
-  source.connect(gain);
-  activeSound=source;activeRemoteSeq=remoteSeq;
+  source.loop=true;
+  source.connect(voice);
+  voice.connect(gain);
+  // A short fade removes abrupt clicks at the beginning and the automatic end.
+  voice.gain.setValueAtTime(0,start);
+  voice.gain.linearRampToValueAtTime(1,start+.012);
+  voice.gain.setValueAtTime(1,end-.09);
+  voice.gain.linearRampToValueAtTime(0,end);
+  activeSound=source;activeRemoteSeq=remoteSeq;activeVoice=voice;
   source.onended=()=>{
     if(activeSound!==source)return;
-    activeSound=null;activeRemoteSeq=null;
-    source.disconnect();
+    activeSound=null;activeRemoteSeq=null;activeVoice=null;
+    source.disconnect();voice.disconnect();
     if(remoteSeq!==null && ackSeq===remoteSeq)ackStatus="done";
+    if(remoteSeq===null) $("sound-status").textContent="Zkušební zvonění skončilo.";
   };
-  source.start();
+  source.start(start);
+  // The audio engine owns this deadline, not a throttled browser timer.
+  source.stop(end);
 }
 function renderReceiver(s){
   setDot($("receiver-dot"),s.ready?"online":"offline");
@@ -108,6 +160,7 @@ function applyCommand(s){
   if(s.kind==="stop"){
     lastHandled=s.seq;stopAudio();ackSeq=s.seq;ackStatus="stopped";
   }else if(s.kind==="ring"&&s.status==="triggering"&&!s.expired){
+    if(loadingSound)return;
     lastHandled=s.seq;ackSeq=s.seq;
     try{
       playAudio(s.seq);
@@ -122,7 +175,7 @@ async function receiverPoll(){
   if(!receiverBusy){
     receiverBusy=true;
     try{
-      const data={ready:Boolean(context&&context.state==="running"&&buffer),ack_seq:ackSeq,ack_status:ackStatus};
+      const data={ready:Boolean(context&&context.state==="running"&&buffer&&!loadingSound),ack_seq:ackSeq,ack_status:ackStatus};
       const s=await request(endpoint("/receiver"),{method:"POST",token:receiverToken,data});
       if(!ended){applyCommand(s);renderReceiver(s);}
     }catch(e){
@@ -141,7 +194,7 @@ async function prepare(){
     // Resume from the real button press before any server round-trip.
     await enableSound();
     await keepScreenAwake();
-    buffer=await defaultBuffer();
+    buffer=await presetBuffer("classic");
     const res=await request("/api/rooms",{method:"POST",data:{}});
     room=res.room_id;receiverToken=res.receiver_token;
     $("qr").src=res.qr;
@@ -164,30 +217,43 @@ $("copy").addEventListener("click",async()=>{
   }catch(e){$("pair-link").focus();$("pair-link").select();$("copy").textContent="Odkaz je vybraný";}
 });
 $("pair-link").addEventListener("click",()=>$("pair-link").select());
+$("bell-choice").addEventListener("change",async()=>{
+  const name=$("bell-choice").value;
+  const revision=beginSoundChange();
+  try{
+    const next=name==="custom"?customBuffer:await presetBuffer(name);
+    if(!next)throw new Error("Nejdřív vyber vlastní soubor.");
+    if(revision===soundRevision)selectBuffer(name,next);
+  }catch(e){if(revision===soundRevision)$("sound-status").textContent=e.message;}
+  finally{finishSoundChange(revision);}
+});
 $("audio-file").addEventListener("change",async()=>{
   const file=$("audio-file").files[0];
   if(!file)return;
-  if(file.size>20*1024*1024){$("sound-status").textContent="Vyber zvuk menší než 20 MB.";return;}
+  if(file.size>20*1024*1024){
+    $("sound-status").textContent="Vyber zvuk menší než 20 MB.";
+    $("audio-file").value="";return;
+  }
+  const revision=beginSoundChange();
   try{
     const next=await context.decodeAudioData(await file.arrayBuffer());
     if(next.duration>180)throw new Error("Vyber zvuk kratší než 3 minuty.");
-    stopAudio();buffer=next;
-    $("file-name").textContent=file.name;
-    $("sound-status").textContent="Vlastní zvuk připraven.";
-  }catch(e){$("sound-status").textContent="Soubor se nepodařilo přehrát. Zkus jiný MP3 nebo WAV (max. 3 minuty).";}
-  finally{$("audio-file").value="";}
+    if(revision===soundRevision){
+      customBuffer=next;customFileName=file.name;
+      $("custom-option").disabled=false;
+      selectBuffer("custom",next);
+    }
+  }catch(e){if(revision===soundRevision)$("sound-status").textContent="Soubor se nepodařilo přehrát. Zkus jiný MP3 nebo WAV (max. 3 minuty).";}
+  finally{$("audio-file").value="";finishSoundChange(revision);}
 });
-$("default-sound").addEventListener("click",async()=>{
-  try{const next=await defaultBuffer();stopAudio();buffer=next;$("file-name").textContent="Výchozí zvoneček";$("sound-status").textContent="";}
-  catch(e){$("sound-status").textContent=e.message;}
-});
+$("ring-duration").addEventListener("change",updateTestLabel);
 $("volume").addEventListener("input",()=>{
   const value=Number($("volume").value);
   $("volume-value").textContent=value+" %";
   if(gain)gain.gain.value=value/100;
 });
 $("test-sound").addEventListener("click",async()=>{
-  try{await enableSound();playAudio();$("sound-status").textContent="Zkušební přehrávání.";}
+  try{await enableSound();playAudio();$("sound-status").textContent="Zkušební zvonění ("+ringDuration()+" s).";}
   catch(e){$("sound-status").textContent=e.message;}
 });
 $("local-stop").addEventListener("click",async()=>{

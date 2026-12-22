@@ -7,9 +7,9 @@
 * { box-sizing: border-box }
 [hidden] { display: none !important }
 body { margin: 0; min-height: 100vh; display: flex; flex-direction: column }
-button, input { font: inherit }
+button, input, select { font: inherit }
 button, a.primary, .file-button { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text); border-radius: 12px; min-height: 48px; font-size: 15px; font-weight: 650; padding: 11px 16px; border: 1px solid var(--border); text-decoration: none; touch-action: manipulation; text-align:center }
-button:focus-visible, a:focus-visible, input:focus-visible, .file-button:focus-within { outline: 3px solid var(--gold); outline-offset: 3px }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, .file-button:focus-within { outline: 3px solid var(--gold); outline-offset: 3px }
 button:disabled { opacity: .43; cursor: default }
 button:not(:disabled):active { transform: scale(.98) }
 .primary { background: var(--green); border-color: #5b966e; color: #fff6df }
@@ -42,7 +42,7 @@ p { line-height:1.55 }
 .view-heading h1 { font-size: clamp(35px, 6vw, 56px); margin: 8px 0 12px }
 .view-heading > p:not(.eyebrow) { color:var(--muted) }
 .eyebrow { font-size: 13px; color: var(--muted); font-weight: 600 }
-.receiver-layout { display:grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 20px }
+.receiver-layout { display:grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr); gap: 20px; align-items:start }
 .panel { background:var(--panel); border:1px solid var(--border); border-radius: 20px; padding: 25px; min-width: 0 }
 .panel > p { color:var(--muted); font-size: 14px }
 .pair { text-align:center }
@@ -51,11 +51,18 @@ p { line-height:1.55 }
 .pair input { display:block; width:100%; background:#11251e; border:1px solid var(--border); border-radius:8px; color:var(--muted); font-size:12px; padding:10px; margin-top: 9px }
 .connection { display:flex; gap:8px; justify-content:center; align-items:center; color:var(--muted); font-size:13px }
 .pair .connection { margin-top:16px }
+.pair .pair-note { margin-top:18px; font-size:13px }
 .dot { height:9px; width:9px; border-radius:50%; background:#a98d65; flex:0 0 9px }
 .dot.online { background:#90cf9d; box-shadow:0 0 0 3px #90cf9d14 }
 .dot.offline { background:#e19688 }
 .file-label { background:#11251e; border:1px solid var(--border); padding: 12px; overflow-wrap:anywhere; border-radius:9px; color: var(--text) !important; margin: 6px 0 10px }
 .sound-actions { display: flex; gap: 8px; align-items: center; flex-wrap:wrap }
+.field-label { display:block; font-size:14px; font-weight:600; color:var(--text); margin: 0 0 7px }
+.sound select { display:block; width:100%; min-height:46px; color:var(--text); background:#11251e; border:1px solid var(--border); border-radius:9px; padding:9px 12px; font-size:15px; margin-bottom:9px }
+.duration-label { margin-top:18px }
+.sound .field-note { color:var(--muted); font-size:12px; line-height:1.45; margin:4px 0 0; }
+.button-row .primary { flex:2; }
+.sound .file-button { min-height:40px; font-size:13px; }
 .volume-label { display:flex; justify-content:space-between; margin-top: 20px; font-size: 14px; color:var(--muted) }
 input[type=range] { width:100%; accent-color: #80ae91; margin: 10px 0 18px }
 .button-row { display:flex; gap:9px }

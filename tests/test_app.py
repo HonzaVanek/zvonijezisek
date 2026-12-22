@@ -61,7 +61,35 @@ class RoomTests(unittest.TestCase):
         self.assertIn("Připravit zvoneček", home.text)
         self.assertIn("frame-ancestors 'none'", home.headers["Content-Security-Policy"])
         self.assertEqual(self.client.get("/assets/app.js").status_code, 200)
-        self.assertEqual(self.client.get("/assets/zvonecek.wav").content[:4], b"RIFF")
+        self.assertIn('href="/assets/favicon.ico"', home.text)
+        favicon = self.client.get("/assets/favicon.ico")
+        self.assertEqual(favicon.status_code, 200)
+        self.assertEqual(favicon.content[:4], b"\x00\x00\x01\x00")
+        with Image.open(io.BytesIO(favicon.content)) as icon:
+            self.assertIn((16, 16), icon.ico.sizes())
+            self.assertIn((32, 32), icon.ico.sizes())
+
+    def test_all_bell_presets_and_settings_order(self):
+        page = self.client.get("/").text
+        self.assertLess(page.index('id="bell-choice"'), page.index('id="qr"'))
+        self.assertIn('option value="10" selected', page)
+        file_contents = set()
+        for name in ("classic", "silver", "christmas", "small", "traditional"):
+            self.assertIn(f'<option value="{name}"', page)
+            response = self.client.get(f"/assets/bells/{name}.mp3")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["content-type"], "audio/mpeg")
+            # An ID3 tag or MPEG audio frame header; the asset must not be HTML.
+            data = response.content
+            self.assertTrue(data.startswith(b"ID3") or
+                            (data[0] == 0xFF and data[1] & 0xE0 == 0xE0))
+            self.assertGreater(len(data), 40_000)
+            self.assertLess(len(data), 150_000)
+            file_contents.add(data)
+        self.assertEqual(len(file_contents), 5, "Each preset has distinct audio data")
+        for obsolete in ("zvonecek.wav", "bells/classic.wav", "bells/silver.wav",
+                         "bells/brass.wav", "bells/sleigh.wav"):
+            self.assertEqual(self.client.get("/assets/" + obsolete).status_code, 404)
 
     def test_room_qr_and_separate_tokens(self):
         data, room, token = self.create()
