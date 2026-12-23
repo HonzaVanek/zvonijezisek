@@ -8,8 +8,11 @@ const PRESETS = {classic:"Klasický ruční zvoneček", silver:"Jemný zvoneček
 const DURATION_VALUES = [5,10,15,20,30,45,60];
 const presetCache = new Map();
 let selectedSound = "classic", customBuffer = null, customFileName = "", soundRevision = 0, loadingSound = false;
-let ackSeq = -1, ackStatus = "", lastHandled = -1, receiverBusy = false;
+let ackSeq = -1, ackStatus = "", lastHandled = -1, receiverBusy = false, receiverTimer = null;
+const RECEIVER_STORAGE_KEY = "zvonijezisek.receiver.v1";
+let receiverDetails = null;
 let commandBusy = false, stopping = false, ringRequest = null, ctrlRevision = 0, ctrlConnected = false;
+let ctrlPolling = false, ctrlTimer = null;
 const delayButtons = [...document.querySelectorAll("[data-delay]")];
 
 class ApiError extends Error {
@@ -45,7 +48,23 @@ function statusLabel(s){
   };
   return s.status==="scheduled" ? "Zazvoní za "+Math.max(1,Math.ceil(s.remaining_ms/1000))+" s" : (words[s.status] || "Připraveno");
 }
+function roomGone(error){
+  // A captive portal or reverse proxy can return an unrelated HTML 404.
+  return error instanceof ApiError && error.status===404 && error.message==="Relace neexistuje nebo vypršela.";
+}
+function clearReceiver(){
+  try{sessionStorage.removeItem(RECEIVER_STORAGE_KEY);}catch(e){}
+}
+function rememberReceiver(){
+  if(!receiverDetails||ended||mode!=="receiver")return;
+  try{
+    sessionStorage.setItem(RECEIVER_STORAGE_KEY,JSON.stringify({
+      ...receiverDetails,sound:selectedSound,duration:ringDuration(),volume:Number($("volume").value)
+    }));
+  }catch(e){/* Storage may be disabled; normal live session still works. */}
+}
 function sessionExpired(){
+  if(mode==="receiver")clearReceiver();
   ended=true;
   stopAudio();
   if(wakeLock)wakeLock.release().catch(()=>{});
@@ -53,7 +72,7 @@ function sessionExpired(){
 }
 
 // Receiver. Sound decoding and playback never upload user audio to the server.
-async function enableSound(){
+function initSound(){
   if(!context){
     const AudioCtor=window.AudioContext||window.webkitAudioContext;
     if(!AudioCtor)throw new Error("Tento prohlížeč nepodporuje zvuk.");
@@ -65,6 +84,9 @@ async function enableSound(){
       $("unlock").hidden=context.state==="running";
     });
   }
+}
+async function enableSound(){
+  initSound();
   await context.resume();
   if(context.state!=="running")throw new Error("Zvuk není povolen. Zkus znovu kliknout.");
 }
@@ -83,7 +105,7 @@ function ringDuration(){
 }
 function updateTestLabel(){
   $("test-sound").textContent="Vyzkoušet zvonění ("+ringDuration()+" s)";
-  $("test-sound").disabled=loadingSound;
+  $("test-sound").disabled=loadingSound||!buffer;
 }
 function beginSoundChange(){
   loadingSound=true;
@@ -105,6 +127,7 @@ function selectBuffer(name,next){
   $("file-name").hidden=name!=="custom";
   if(name==="custom")$("file-name").textContent=customFileName;
   $("sound-status").textContent="";
+  rememberReceiver();
 }
 async function keepScreenAwake(){
   try{
@@ -160,32 +183,45 @@ function applyCommand(s){
   if(s.kind==="stop"){
     lastHandled=s.seq;stopAudio();ackSeq=s.seq;ackStatus="stopped";
   }else if(s.kind==="ring"&&s.status==="triggering"&&!s.expired){
-    if(loadingSound)return;
+    if(loadingSound||!buffer||!context||context.state!=="running")return;
     lastHandled=s.seq;ackSeq=s.seq;
     try{
       playAudio(s.seq);
       ackStatus="playing";
     }catch(error){ackStatus="error";$("sound-status").textContent=error.message;}
+  }else if(s.kind==="ring"&&s.status==="playing"&&activeRemoteSeq!==s.seq){
+    // After a receiver reload, the old in-memory audio source is gone.
+    lastHandled=s.seq;ackSeq=s.seq;ackStatus="done";
   }else if(s.kind==="ring"&&s.expired){
     lastHandled=s.seq;
   }
 }
 async function receiverPoll(){
-  if(ended||mode!=="receiver")return;
-  if(!receiverBusy){
-    receiverBusy=true;
-    try{
-      const data={ready:Boolean(context&&context.state==="running"&&buffer&&!loadingSound),ack_seq:ackSeq,ack_status:ackStatus};
-      const s=await request(endpoint("/receiver"),{method:"POST",token:receiverToken,data});
-      if(!ended){applyCommand(s);renderReceiver(s);}
-    }catch(e){
-      if(e instanceof ApiError&&e.status===404){sessionExpired();return;}
-      setDot($("receiver-dot"),"offline");
-      $("receiver-connection").textContent="Bez spojení se serverem";
-      $("receiver-state").textContent="Obnovuji připojení…";
-    }finally{receiverBusy=false;}
+  if(ended||mode!=="receiver"||receiverBusy)return;
+  clearTimeout(receiverTimer);receiverTimer=null;
+  receiverBusy=true;
+  try{
+    const data={ready:Boolean(context&&context.state==="running"&&buffer&&!loadingSound),ack_seq:ackSeq,ack_status:ackStatus};
+    const s=await request(endpoint("/receiver"),{method:"POST",token:receiverToken,data});
+    if(!ended){applyCommand(s);renderReceiver(s);}
+  }catch(e){
+    if(roomGone(e)){sessionExpired();return;}
+    setDot($("receiver-dot"),"offline");
+    $("receiver-connection").textContent="Bez spojení se serverem";
+    $("receiver-state").textContent="Obnovuji připojení…";
+  }finally{
+    receiverBusy=false;
+    if(!ended&&mode==="receiver")receiverTimer=wait(500,receiverPoll);
   }
-  if(!ended)wait(500,receiverPoll);
+}
+function openReceiver(details){
+  receiverDetails=details;
+  room=details.room_id;receiverToken=details.receiver_token;
+  $("qr").src=details.qr;
+  $("pair-link").value=details.controller_url;
+  show("receiver");
+  rememberReceiver();
+  receiverPoll();
 }
 async function prepare(){
   $("prepare").disabled=true;
@@ -196,16 +232,50 @@ async function prepare(){
     await keepScreenAwake();
     buffer=await presetBuffer("classic");
     const res=await request("/api/rooms",{method:"POST",data:{}});
-    room=res.room_id;receiverToken=res.receiver_token;
-    $("qr").src=res.qr;
-    $("pair-link").value=res.controller_url;
-    show("receiver");
-    receiverPoll();
+    openReceiver(res);
   }catch(e){
     $("home-status").textContent=e instanceof ApiError?e.message:"Příprava se nepodařila. Zkus to znovu.";
     $("prepare").disabled=false;
     if(wakeLock)wakeLock.release().catch(()=>{});
   }
+}
+function restoreReceiver(){
+  let saved;
+  try{saved=JSON.parse(sessionStorage.getItem(RECEIVER_STORAGE_KEY)||"null");}catch(e){return false;}
+  if(!saved||!(/^[A-Za-z0-9_-]{22}$/).test(saved.room_id)||!(/^[A-Za-z0-9_-]{32}$/).test(saved.receiver_token)||
+     typeof saved.controller_url!=="string"||typeof saved.qr!=="string"||!saved.qr.startsWith("data:image/png;base64,"))return false;
+  const {sound,duration,volume,...details}=saved;
+  if(DURATION_VALUES.includes(duration))$("ring-duration").value=String(duration);
+  if(Number.isFinite(volume)&&volume>=0&&volume<=100)$("volume").value=String(volume);
+  $("volume-value").textContent=$("volume").value+" %";
+  selectedSound=sound==="custom"||Object.prototype.hasOwnProperty.call(PRESETS,sound)?sound:"classic";
+  $("bell-choice").value=selectedSound;
+  $("unlock").hidden=false;
+  // The original pairing survives a reload. Browsers can require a new
+  // user gesture before audio is permitted; never report ready prematurely.
+  openReceiver(details);
+  keepScreenAwake();
+  try{
+    initSound();
+    context.resume().then(()=>{$("unlock").hidden=context.state==="running";}).catch(()=>{});
+  }catch(e){
+    $("sound-status").textContent=e.message;
+    updateTestLabel();
+    return true;
+  }
+  if(selectedSound==="custom"){
+    $("sound-status").textContent="Po obnovení stránky znovu vyberte vlastní zvuk.";
+    updateTestLabel();
+  }else{
+    const name=selectedSound;
+    const revision=beginSoundChange();
+    presetBuffer(name).then(next=>{
+      if(!ended&&revision===soundRevision)selectBuffer(name,next);
+    }).catch(e=>{
+      if(!ended&&revision===soundRevision)$("sound-status").textContent=e.message;
+    }).finally(()=>finishSoundChange(revision));
+  }
+  return true;
 }
 $("prepare").addEventListener("click",prepare);
 $("copy").addEventListener("click",async()=>{
@@ -246,11 +316,12 @@ $("audio-file").addEventListener("change",async()=>{
   }catch(e){if(revision===soundRevision)$("sound-status").textContent="Soubor se nepodařilo přehrát. Zkus jiný MP3 nebo WAV (max. 3 minuty).";}
   finally{$("audio-file").value="";finishSoundChange(revision);}
 });
-$("ring-duration").addEventListener("change",updateTestLabel);
+$("ring-duration").addEventListener("change",()=>{updateTestLabel();rememberReceiver();});
 $("volume").addEventListener("input",()=>{
   const value=Number($("volume").value);
   $("volume-value").textContent=value+" %";
   if(gain)gain.gain.value=value/100;
+  rememberReceiver();
 });
 $("test-sound").addEventListener("click",async()=>{
   try{await enableSound();playAudio();$("sound-status").textContent="Zkušební zvonění ("+ringDuration()+" s).";}
@@ -267,22 +338,41 @@ $("local-stop").addEventListener("click",async()=>{
   }catch(e){$("sound-status").textContent="Místní zvuk zastaven. Server nepotvrdil zrušení odpočtu.";}
 });
 $("unlock").addEventListener("click",async()=>{
-  try{await enableSound();await keepScreenAwake();$("sound-status").textContent="Zvuk opět připraven.";}
+  try{
+    await enableSound();await keepScreenAwake();
+    $("sound-status").textContent=buffer?"Zvuk opět připraven.":"Vyberte zvuk zvonečku.";
+    receiverPoll();
+  }
   catch(e){$("sound-status").textContent=e.message;}
 });
 $("end-session").addEventListener("click",async()=>{
-  ended=true;stopAudio();if(wakeLock)wakeLock.release().catch(()=>{});
+  ended=true;clearReceiver();stopAudio();if(wakeLock)wakeLock.release().catch(()=>{});
   try{await request(endpoint(),{method:"DELETE",token:receiverToken});}catch(e){}
   location.replace(location.pathname);
 });
-document.addEventListener("visibilitychange",()=>{
-  if(mode==="receiver"&&document.visibilityState==="visible")keepScreenAwake();
-});
-window.addEventListener("pagehide",e=>{
-  if(mode==="receiver"&&!ended&&!e.persisted){
-    stopAudio();
-    fetch(endpoint(),{method:"DELETE",headers:{Authorization:"Bearer "+receiverToken},keepalive:true}).catch(()=>{});
+function reconnectVisible(){
+  if(ended||document.visibilityState!=="visible")return;
+  if(mode==="receiver"){
+    keepScreenAwake();
+    receiverPoll();
+  }else if(mode==="controller"){
+    if(!commandBusy&&!stopping){
+      ctrlConnected=false;
+      setDot($("controller-dot"),"offline");
+      $("controller-connection").textContent="Ověřuji připojení…";
+      for(const b of delayButtons)b.disabled=true;
+      $("stop").disabled=true;
+    }
+    controllerPoll();
   }
+}
+document.addEventListener("visibilitychange",reconnectVisible);
+window.addEventListener("pageshow",reconnectVisible);
+window.addEventListener("online",reconnectVisible);
+window.addEventListener("pagehide",e=>{
+  // A reload, tab navigation or browser lifecycle event must never delete
+  // the pairing. Only the explicit End session button may close the room.
+  if(mode==="receiver"&&!ended&&!e.persisted)stopAudio();
 });
 
 // Controller. The server owns the countdown, so locking the phone cannot cancel it.
@@ -305,18 +395,24 @@ function controllerOffline(){
   $("stop").disabled=true;
 }
 async function controllerPoll(){
-  if(ended||mode!=="controller")return;
-  if(!commandBusy&&!stopping){
-    const stamp=ctrlRevision;
-    try{
-      const s=await request(endpoint("/state"),{token:controllerToken});
-      if(stamp===ctrlRevision&&!commandBusy&&!stopping)renderController(s);
-    }catch(e){
-      if(e instanceof ApiError&&e.status===404){sessionExpired();return;}
-      if(stamp===ctrlRevision&&!commandBusy&&!stopping)controllerOffline();
+  if(ended||mode!=="controller"||ctrlPolling)return;
+  clearTimeout(ctrlTimer);ctrlTimer=null;
+  ctrlPolling=true;
+  try{
+    if(!commandBusy&&!stopping){
+      const stamp=ctrlRevision;
+      try{
+        const s=await request(endpoint("/state"),{token:controllerToken});
+        if(stamp===ctrlRevision&&!commandBusy&&!stopping)renderController(s);
+      }catch(e){
+        if(roomGone(e)){sessionExpired();return;}
+        if(stamp===ctrlRevision&&!commandBusy&&!stopping)controllerOffline();
+      }
     }
+  }finally{
+    ctrlPolling=false;
+    if(!ended&&mode==="controller")ctrlTimer=wait(900,controllerPoll);
   }
-  if(!ended)wait(900,controllerPoll);
 }
 async function ring(delay){
   if(commandBusy||stopping||!ctrlConnected)return;
@@ -332,7 +428,7 @@ async function ring(delay){
   }catch(e){
     if(stamp===ctrlRevision){
       commandBusy=false;
-      if(e instanceof ApiError&&e.status===404){sessionExpired();return;}
+      if(roomGone(e)){sessionExpired();return;}
       if(e instanceof ApiError&&e.status===409){
         $("controller-error").textContent=e.message;
         try{
@@ -357,7 +453,7 @@ async function stop(){
     commandBusy=false;stopping=false;renderController(s);
   }catch(e){
     commandBusy=false;stopping=false;
-    if(e instanceof ApiError&&e.status===404){sessionExpired();return;}
+    if(roomGone(e)){sessionExpired();return;}
     $("controller-error").textContent="STOP nebyl potvrzen. Zkontroluj spojení.";
     controllerOffline();
   }
@@ -369,4 +465,4 @@ if(pairing!==null){
   const match=pairing.match(/^([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{32})$/);
   if(match){room=match[1];controllerToken=match[2];show("controller");controllerPoll();}
   else show("invalid");
-}else show("home");
+}else if(!restoreReceiver())show("home");

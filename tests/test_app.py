@@ -163,6 +163,30 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(self.heartbeat(room,r["receiver_token"])["status"],"missed")
         self.command(room,ctrl,"ring")
 
+    def test_controller_returns_after_fifteen_minutes(self):
+        r, room, ctrl = self.create()
+        receiver = r["receiver_token"]
+        self.heartbeat(room, receiver)
+        self.assertTrue(self.state(room, ctrl)["ready"])
+        # The mobile is locked/offline for 15 minutes. A receiver heartbeat
+        # can still maintain readiness and must not require the phone online.
+        self.t += 15 * 60 * 1000
+        self.assertFalse(self.heartbeat(room, receiver)["controller_online"])
+        s = self.state(room, ctrl)
+        self.assertTrue(s["ready"])
+        self.assertEqual(s["expires_at"], r["expires_at"])
+        self.assertEqual(self.command(room, ctrl, "ring")["status"], "triggering")
+
+    def test_receiver_can_rejoin_existing_room_after_connection_loss(self):
+        r, room, ctrl = self.create()
+        receiver = r["receiver_token"]
+        self.heartbeat(room, receiver)
+        self.t += 15 * 60 * 1000
+        self.assertFalse(self.state(room, ctrl)["ready"])
+        self.command(room, ctrl, "ring", expected=409)
+        self.assertTrue(self.heartbeat(room, receiver)["ready"])
+        self.assertEqual(self.command(room, ctrl, "ring")["status"], "triggering")
+
     def test_expiry_and_close(self):
         r, room, ctrl=self.create()
         self.t+=ROOM_TTL

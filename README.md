@@ -10,7 +10,7 @@ Bezplatné anonymní dálkové ovládání vánočního zvonečku. Počítač u 
 4. Zazvonit hned nebo s odpočtem. STOP zruší odpočet i přehrávání.
 5. Po skončení kliknout na **Ukončit relaci**.
 
-Odpočet běží na serveru. Zvuk přehrává otevřená stránka na počítači, nikoli server. Krátký zvuk se opakuje ve smyčce; zvukový engine jej zastaví po nastavené délce (5–60 s), i když je karta na pozadí. STOP přehrávání ukončí dříve. Počítač musí zůstat vzhůru, stránka otevřená a zvuk povolený. Wake Lock je doplňková ochrana, ne záruka proti uspání. Vlastní soubor zůstává v prohlížeči; na server se neposílá. Před použitím vždy otestujte okamžité zazvonění, odpočet se zamčeným mobilem a STOP. Při výpadku internetu není zvonění ani STOP zaručeno.
+Odpočet běží na serveru. Zvuk přehrává otevřená stránka na počítači, nikoli server. Krátký zvuk se opakuje ve smyčce; zvukový engine jej zastaví po nastavené délce (5–60 s), i když je karta na pozadí. STOP přehrávání ukončí dříve. Počítač musí zůstat vzhůru, stránka otevřená v popředí a zvuk povolený. Vypněte uspávání a případné uspávání karet prohlížeče. Wake Lock je doplňková ochrana, ne záruka proti uspání. Mobil lze zamknout nebo přepnout na jiné internetové připojení; ovladač se po návratu znovu připojí ke stejné relaci. Vlastní soubor zůstává v prohlížeči; na server se neposílá. Před použitím vždy otestujte okamžité zazvonění, odpočet se zamčeným mobilem a STOP. Při výpadku internetu není zvonění ani STOP zaručeno.
 
 ## Místní vývoj
 
@@ -79,7 +79,7 @@ SQLite soubor je v samostatném pojmenovaném volume `rooms`. Zrušení volume s
 - Python 3.12 / FastAPI / Uvicorn, SQLite ve WAL režimu, čisté HTML/CSS/JavaScript.
 - Dvojice nezávislých náhodných tokenů pro počítač a mobil; v DB jsou pouze jejich SHA-256 otisky.
 - Párování je v URL fragmentu, API používá autorizační hlavičku. Odkaz na ovladač sdílejte pouze v rodině.
-- Relace má pevnou životnost čtyři hodiny, po ukončení je odstraněna. Expirované relace jsou nepřístupné a uklízí se při založení dalších.
+- Relace má pevnou životnost čtyři hodiny bez ohledu na neaktivitu mobilu. Ukončuje se ručně tlačítkem na přijímači, nikoli při skrytí či obnovení stránky. Stejná karta přijímače může obnovit párování z úložiště relace prohlížeče; po obnovení může prohlížeč vyžadovat kliknutí pro povolení zvuku a vlastní soubor je třeba znovu vybrat. Expirované relace jsou nepřístupné a uklízí se při založení dalších.
 - Stav aktualizovaný krátkým pollingem; běžná reakce závisí na síti a intervalech. Pokud je příkaz starší než pět sekund po plánovaném zazvonění a dosud nebyl proveden, nehraje se opožděně.
 - Kontrola připojení přijímače, limit aktivních relací a omezení četnosti zakládání relací. Bez cookies a analytiky. Aplikační přístupové logy jsou v Dockeru vypnuté; provozovatel reverse proxy může mít vlastní přístupové logy.
 - V produkci je nutné HTTPS, omezení velikosti požadavku a kapacitu VPS ověřit zátěžovým testem. Výchozí limit 300 je ochranný strop, nikoli naměřená kapacita.

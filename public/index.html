@@ -79,10 +79,10 @@
           <label for="pair-link" class="sr-only">Odkaz pro ovladač</label>
           <input id="pair-link" type="text" readonly>
           <div class="connection"><span id="phone-dot" class="dot"></span><span id="phone-status">Čeká na mobil</span></div>
-          <p class="pair-note">Nechte tuto stránku otevřenou a počítač zapnutý.</p>
+          <p class="pair-note">Nechte tuto stránku otevřenou v popředí, počítač zapnutý a vypněte jeho uspávání.</p>
         </section>
       </div>
-      <p class="receiver-note">Relace vyprší za 4 hodiny. Vlastní zvuk zůstává pouze v tomto počítači.</p>
+      <p class="receiver-note">Relace platí 4 hodiny i při zamčeném mobilu. Vlastní zvuk zůstává pouze v tomto počítači.</p>
       <button id="end-session" class="link-button end-session">Ukončit relaci</button>
     </section>
     <section id="controller" class="view controller" hidden>
@@ -100,6 +100,7 @@
         <button data-delay="60" disabled>60 s</button>
       </div>
       <p id="controller-error" class="notice error" role="status"></p>
+      <p class="notice">Mobil můžete zamknout. Po návratu se ovladač znovu připojí, pokud počítač zůstane připravený.</p>
     </section>
     <section id="invalid" class="view invalid" hidden>
       <h1>Zvoneček už není dostupný.</h1>

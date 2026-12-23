@@ -21,14 +21,15 @@ class Element{
   click(){return this.listeners.click?.();}
   focus(){} select(){}
 }
-function makeClient(hash=""){
+function makeClient(hash="",storage=new Map()){
   const els=new Map(), timers=new Set(), audio={starts:0,stops:0,automaticStops:0,durations:[],loops:[],assets:[]};
   const get=id=>{if(!els.has(id))els.set(id,new Element());return els.get(id);};
   get("volume").value="80";
   get("ring-duration").value="10";
   get("bell-choice").value="classic";
   const delays=[0,5,10,15,20,30,45,60].map(delay=>{const el=delay===0?get("ring-now"):get("delay-"+delay);el.dataset.delay=String(delay);return el;});
-  let halted=false;
+  let halted=false, failState=0;
+  const docEvents=new Map(), windowEvents=new Map(), requests=[];
   const timer=(fn,ms)=>{
     if(halted)return 0;
     const t=setTimeout(()=>{timers.delete(t);if(!halted)fn();},ms);timers.add(t);return t;
@@ -62,13 +63,20 @@ function makeClient(hash=""){
       };
     }
   }
-  const doc={getElementById:get,querySelectorAll:()=>delays,body:new Element(),visibilityState:"visible",addEventListener(){}};
-  const sandbox={document:doc,window:{AudioContext:FakeAudioContext,addEventListener(){}},navigator:{},location:{hash,pathname:"/",replace(){}},
-                URLSearchParams,AbortController,fetch:(url,opts)=>{if(url.includes("/assets/bells/"))audio.assets.push(url);return fetch(new URL(url,origin),opts);},
-                setTimeout:timer,clearTimeout,console};
+  const doc={getElementById:get,querySelectorAll:()=>delays,body:new Element(),visibilityState:"visible",addEventListener:(event,fn)=>docEvents.set(event,fn)};
+  const sessionStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  const sandbox={document:doc,window:{AudioContext:FakeAudioContext,addEventListener:(event,fn)=>windowEvents.set(event,fn)},navigator:{},location:{hash,pathname:"/",replace(){}},
+                sessionStorage,URLSearchParams,AbortController,fetch:(url,opts)=>{
+                  requests.push([url,opts?.method||"GET"]);
+                  if(url.includes("/assets/bells/"))audio.assets.push(url);
+                  if(url.endsWith("/state")&&failState>0){failState--;return Promise.resolve(new Response("<html>offline proxy</html>",{status:404}));}
+                  return fetch(new URL(url,origin),opts);
+                },setTimeout:timer,clearTimeout,console};
   vm.createContext(sandbox);
   vm.runInContext(code,sandbox);
-  const c={get,audio,halt(){halted=true;for(const t of timers)clearTimeout(t);}};
+  const c={get,audio,storage,requests,emit(event,data={}){return windowEvents.get(event)?.(data);},
+    visible(value){doc.visibilityState=value;return docEvents.get("visibilitychange")?.();},
+    proxy404(){failState++;},halt(){halted=true;for(const t of timers)clearTimeout(t);}};
   clients.push(c);
   return c;
 }
@@ -93,9 +101,35 @@ try{
   receiver.get("bell-choice").value="classic";
   await receiver.get("bell-choice").listeners.change();
   assert.equal(receiver.get("file-name").hidden,true);
-  const hash=new URL(receiver.get("pair-link").value).hash;
-  const remote=makeClient(hash);
+  const link=receiver.get("pair-link").value;
+  const hash=new URL(link).hash;
+  let remote=makeClient(hash);
   await until(()=>!remote.get("ring-now").disabled&&remote.get("controller-connection").textContent==="Připojeno k počítači","pairing");
+  // Receiver reload/pagehide must not delete the live pairing.
+  receiver.get("bell-choice").value="silver";
+  await receiver.get("bell-choice").listeners.change();
+  receiver.get("volume").value="65";
+  receiver.get("volume").listeners.input();
+  receiver.emit("pagehide",{persisted:false});
+  assert.equal(receiver.requests.some(([url,method])=>method==="DELETE"),false,"pagehide must not delete pairing");
+  const storage=receiver.storage;
+  receiver.halt();
+  receiver=makeClient("",storage);
+  await until(()=>receiver.get("pair-link").value===link&&receiver.get("receiver-connection").textContent==="Zvuk připraven","restore receiver");
+  assert.equal(receiver.get("bell-choice").value,"silver");
+  assert.equal(receiver.get("volume").value,"65");
+  assert.ok(receiver.audio.assets.includes("/assets/bells/silver.mp3"));
+  // Wrong proxy response is temporary, not proof of an expired room.
+  remote.proxy404();
+  remote.emit("online");
+  await until(()=>remote.get("controller-connection").textContent==="Bez spojení se serverem","transient proxy 404");
+  assert.equal(remote.get("invalid").hidden,true);
+  remote.visible("hidden");
+  remote.visible("visible");
+  await until(()=>remote.get("controller-connection").textContent==="Připojeno k počítači"&&!remote.get("ring-now").disabled,"resume after network change");
+  remote.halt();
+  remote=makeClient(hash); // Mobile tab discarded/reopened using original QR URL.
+  await until(()=>remote.get("controller-connection").textContent==="Připojeno k počítači"&&!remote.get("ring-now").disabled,"reopen original mobile link");
   await remote.get("ring-now").click();
   await until(()=>receiver.audio.starts===1,"immediate audio");
   assert.equal(receiver.audio.loops[0],true);
@@ -120,7 +154,12 @@ try{
   assert.ok(Math.abs(receiver.audio.durations[1]-5)<.01,"Selected duration 5 seconds");
   await until(()=>receiver.audio.automaticStops===1,"automatic stop after selected duration",6500);
   assert.equal(receiver.audio.stops,2);
-  console.log("Frontend/API integration OK: sound selection, custom sound, pairing, ring, STOP, cancel, phone away, loop and automatic stop.");
+  await receiver.get("end-session").click();
+  assert.equal(receiver.storage.size,0,"end clears stored receiver");
+  const expired=makeClient(hash);
+  await until(()=>!expired.get("invalid").hidden,"explicit end invalidates mobile");
+  receiver=null;
+  console.log("Frontend/API integration OK: pairing survives reload, restored preset/settings, transient 404, mobile resume/reopen, ring, STOP, cancel, loop, automatic stop and explicit end.");
 }catch(error){
   console.error(error);
   process.exitCode=1;
